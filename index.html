@@ -1,0 +1,265 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>FiDi Bar Crawl — Apple‑style Map</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+<link rel="stylesheet" href="https://unpkg.com/leaflet-routing-machine@3.2.12/dist/leaflet-routing-machine.css"/>
+<style>
+  :root{
+    --bg: rgba(30,30,33,.75);
+    --panel: rgba(22,22,24,.6);
+    --text: #f5f5f7;
+    --muted:#a1a1aa;
+    --accent:#0a84ff;
+    --shadow: 0 10px 30px rgba(0,0,0,.35);
+    --radius: 16px;
+  }
+  html, body { height: 100%; margin:0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, "Apple Color Emoji", "Segoe UI Emoji"; background:#000; color:var(--text); }
+  #map { position:fixed; inset:0; }
+  .leaflet-routing-container { display:none!important; } /* hide default panel */
+  .topbar{
+    position: fixed; left: env(safe-area-inset-left,12px); right: env(safe-area-inset-right,12px);
+    top: calc(env(safe-area-inset-top,0px) + 10px);
+    display:flex; gap:8px; align-items:center; z-index:1000;
+  }
+  .pill{
+    flex:1; display:flex; align-items:center; gap:8px;
+    backdrop-filter: saturate(180%) blur(20px);
+    background:var(--panel); padding:10px 12px; border-radius: 14px; box-shadow: var(--shadow);
+    border:1px solid rgba(255,255,255,.08);
+  }
+  .btn{
+    backdrop-filter: saturate(180%) blur(20px);
+    background:var(--panel); color:var(--text);
+    border:1px solid rgba(255,255,255,.08);
+    padding:10px 12px; border-radius:14px; box-shadow:var(--shadow);
+    cursor:pointer; font-size:14px; line-height:1; user-select:none;
+  }
+  .btn:active{ transform: translateY(1px); opacity:.95; }
+  .fab{
+    position: fixed; right: 12px; z-index:999; width:auto;
+    display:flex; flex-direction:column; gap:10px;
+  }
+  .fab.bottom{ bottom: calc(env(safe-area-inset-bottom,0px) + 110px); }
+  .fab .btn{ padding:10px; display:flex; align-items:center; justify-content:center; min-width:44px; }
+  .sheet{
+    position: fixed; left:12px; right:12px; bottom: calc(env(safe-area-inset-bottom,0px) + 12px);
+    backdrop-filter: saturate(180%) blur(20px); background: var(--bg);
+    border:1px solid rgba(255,255,255,.08); border-radius: var(--radius); box-shadow: var(--shadow);
+    z-index:1000; padding:10px 12px;
+  }
+  .sheet .grab{ width: 42px; height:4px; border-radius:4px; background:#3a3a3c; margin: 2px auto 8px; }
+  .sheet .row{ display:flex; align-items:center; justify-content:space-between; gap:8px; }
+  .sheet .title{ font-weight:600; }
+  .sheet .meta{ font-size:13px; color: var(--muted); }
+  .steps{ margin-top:8px; max-height: 35vh; overflow:auto; display:none; font-size:14px; line-height:1.35; }
+  .steps.show{ display:block; }
+  .drawer{
+    position:fixed; left:0; right:0; bottom:-80vh; height:70vh; z-index:1001;
+    background: rgba(10,10,12,.85); backdrop-filter: blur(20px) saturate(180%);
+    border-top-left-radius:20px; border-top-right-radius:20px;
+    box-shadow: 0 -20px 40px rgba(0,0,0,.4);
+    transition: bottom .28s ease;
+  }
+  .drawer.show{ bottom:0; }
+  .drawer .handle{ width:44px; height:5px; border-radius:5px; background:#3a3a3c; margin:10px auto; }
+  .drawer h3{ text-align:center; margin:0; padding:4px 0 8px; font-size:15px; color:#d1d1d6; }
+  .list{ padding:6px 12px 18px; max-height: calc(70vh - 50px); overflow:auto; }
+  .item{ padding:10px 12px; border-radius:12px; background:#111114; border:1px solid rgba(255,255,255,.06); margin-bottom:8px; }
+  .item .name{ font-weight:600; font-size:14px; }
+  .item .addr{ color:#a1a1aa; font-size:13px; }
+  @media (min-width: 900px){
+    .drawer{ left:auto; right:12px; width:340px; height:70vh; border-radius:16px; bottom:12px; }
+    .drawer.show{ bottom:12px; }
+  }
+</style>
+</head>
+<body>
+<div id="map"></div>
+
+<div class="topbar">
+  <div class="pill" id="status">Set start → pick a bar.</div>
+  <button class="btn" id="locBtn" title="Use my location">◎</button>
+  <button class="btn" id="pickBtn" title="Pick start on map">＋</button>
+  <button class="btn" id="listBtn" title="Show list">☰</button>
+</div>
+
+<div class="fab bottom">
+  <button class="btn" id="closestBtn" title="Closest bar">Nearest</button>
+  <button class="btn" id="clearBtn" title="Clear route">Clear</button>
+</div>
+
+<div class="sheet" id="sheet" style="display:none;">
+  <div class="grab"></div>
+  <div class="row">
+    <div>
+      <div class="title" id="sheetTitle">Route</div>
+      <div class="meta" id="sheetMeta">—</div>
+    </div>
+    <button class="btn" id="toggleSteps">Details</button>
+  </div>
+  <div class="steps" id="steps"></div>
+</div>
+
+<div class="drawer" id="drawer">
+  <div class="handle" id="drawerHandle"></div>
+  <h3>Bars near Stone Street</h3>
+  <div class="list" id="barList"></div>
+</div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://unpkg.com/leaflet-routing-machine@3.2.12/dist/leaflet-routing-machine.js"></script>
+<script>
+const bars = [
+  {name: "Daisy Dukes Honky Tonk", address: "47 Stone St (you wrote 19 S. William St)", lat: 40.7044364, lon: -74.0105528},
+  {name: "Beckett’s Sports Bar", address: "81 Pearl St", lat: 40.70406, lon: -74.01027},
+  {name: "Stone Street Tavern", address: "52 Stone St", lat: 40.70429, lon: -74.01028},
+  {name: "Havana Social", address: "15 S. William St", lat: 40.70457, lon: -74.01048},
+  {name: "Route 66 Smokehouse", address: "79 Pearl St", lat: 40.70401, lon: -74.01035},
+  {name: "The Malt House (FiDi)", address: "9 Maiden Ln", lat: 40.70961, lon: -74.00938},
+  {name: "Mezcali", address: "83 Maiden Ln", lat: 40.70745, lon: -74.00748},
+  {name: "Irish American Pub", address: "17 John St", lat: 40.70990, lon: -74.00878},
+  {name: "Trinity Place", address: "115 Broadway", lat: 40.70892, lon: -74.01146},
+  {name: "Mad Dog and Beans", address: "83 Pearl St", lat: 40.70411, lon: -74.01020},
+  {name: "Lucky Tiger", address: "66 Pearl St", lat: 40.70355, lon: -74.01091},
+];
+
+const map = L.map('map', {zoomControl:false}).setView([40.7053,-74.0100], 16);
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom: 19, attribution:'&copy; OpenStreetMap'}).addTo(map);
+L.control.zoom({ position:'bottomright' }).addTo(map);
+
+const status = document.getElementById('status');
+const sheet = document.getElementById('sheet');
+const sheetTitle = document.getElementById('sheetTitle');
+const sheetMeta = document.getElementById('sheetMeta');
+const stepsEl = document.getElementById('steps');
+const toggleSteps = document.getElementById('toggleSteps');
+const drawer = document.getElementById('drawer');
+const barList = document.getElementById('barList');
+const listBtn = document.getElementById('listBtn');
+const pickBtn = document.getElementById('pickBtn');
+const locBtn  = document.getElementById('locBtn');
+const closestBtn = document.getElementById('closestBtn');
+const clearBtn = document.getElementById('clearBtn');
+document.getElementById('drawerHandle').addEventListener('click', ()=> drawer.classList.toggle('show'));
+listBtn.addEventListener('click', ()=> drawer.classList.toggle('show'));
+
+let start = null;
+let startMarker = null;
+let routing = null;
+
+function setStatus(text){ status.textContent = text; }
+function showSheet(show){ sheet.style.display = show ? 'block':'none'; }
+
+// Build bar list & markers
+const markers = [];
+bars.forEach((b, i)=>{
+  const m = L.marker([b.lat, b.lon]).addTo(map).bindPopup(`<b>${b.name}</b><br>${b.address}`);
+  m.on('click', ()=> routeTo(i));
+  markers.push(m);
+  const it = document.createElement('div');
+  it.className = 'item';
+  it.innerHTML = `<div class="name">${i+1}. ${b.name}</div><div class="addr">${b.address}</div>`;
+  it.addEventListener('click', ()=>{ map.setView([b.lat,b.lon], 18); routeTo(i); drawer.classList.remove('show'); });
+  barList.appendChild(it);
+});
+
+function setStart(lat,lng,label='Start'){
+  start = {lat,lng};
+  if(startMarker) map.removeLayer(startMarker);
+  startMarker = L.circleMarker([lat,lng], {radius:8, weight:2, color:'#0a84ff', fillColor:'#0a84ff', fillOpacity:.25}).addTo(map).bindPopup(label).openPopup();
+  setStatus('Start set. Pick a bar.');
+  closestBtn.disabled = false;
+}
+
+// Use my location
+locBtn.addEventListener('click', ()=>{
+  if(!navigator.geolocation){ alert('Geolocation not available'); return; }
+  navigator.geolocation.getCurrentPosition(pos=>{
+    const {latitude, longitude} = pos.coords;
+    setStart(latitude, longitude, 'You are here');
+    map.setView([latitude, longitude], 17);
+  }, ()=> alert('Could not get your location. Try “＋ Pick start”.'), {enableHighAccuracy:true, timeout:10000});
+});
+
+// Pick start on map
+let picking=false;
+pickBtn.addEventListener('click', ()=>{
+  picking=true; setStatus('Tap on the map to set start…');
+  const once = (e)=>{ if(!picking) return; picking=false; setStart(e.latlng.lat, e.latlng.lng, 'Chosen start'); map.off('click', once); };
+  map.on('click', once);
+});
+
+// Clear
+clearBtn.addEventListener('click', ()=>{
+  if(routing){ map.removeControl(routing); routing=null; }
+  showSheet(false);
+});
+
+toggleSteps.addEventListener('click', ()=> stepsEl.classList.toggle('show'));
+
+// Route to bar index
+function routeTo(i){
+  if(!start){ alert('Set a start point first.'); return; }
+  const dest = bars[i];
+  if(routing){ map.removeControl(routing); routing=null; }
+  routing = L.Routing.control({
+    waypoints: [L.latLng(start.lat,start.lng), L.latLng(dest.lat,dest.lon)],
+    router: L.Routing.osrmv1({ serviceUrl:'https://router.project-osrm.org/route/v1', profile:'foot' }),
+    addWaypoints:false, draggableWaypoints:false, fitSelectedRoutes:true, show:false
+  }).addTo(map);
+
+  routing.on('routesfound', (e)=>{
+    const route = e.routes[0];
+    const mins = Math.round(route.summary.totalTime/60);
+    const dist = (route.summary.totalDistance/1000).toFixed(2);
+    sheetTitle.textContent = dest.name;
+    sheetMeta.textContent = `${dist} km • ${mins} min walk`;
+    // Build simple steps list if available
+    let html = '';
+    const instr = route.instructions || (route && route.legs && route.legs[0] && route.legs[0].steps);
+    if(Array.isArray(instr) && instr.length){
+      instr.forEach((ins, idx)=>{
+        const text = ins.text || ins.instruction || JSON.stringify(ins);
+        html += `<div>${idx+1}. ${text}</div>`;
+      });
+    } else {
+      html = '<div class="meta">Turn-by-turn not available; route line shows best path.</div>';
+    }
+    stepsEl.innerHTML = html;
+    showSheet(true);
+  });
+}
+
+// Nearest by walking distance via OSRM
+async function osrmFootDistance(s, d){
+  const url = `https://router.project-osrm.org/route/v1/foot/${s.lng},${s.lat};${d.lon},${d.lat}?overview=false`;
+  const res = await fetch(url);
+  if(!res.ok) throw new Error('Routing error');
+  const data = await res.json();
+  const r = data && data.routes && data.routes[0];
+  return r ? r.distance : Infinity;
+}
+
+closestBtn.addEventListener('click', async ()=>{
+  if(!start){ alert('Set a start point first.'); return; }
+  setStatus('Computing nearest…');
+  let best = {i:-1, d:Infinity};
+  for(let i=0;i<bars.length;i++){
+    try{
+      const d = await osrmFootDistance(start, bars[i]);
+      if(d < best.d) best = {i, d};
+    }catch(e){ /* ignore */ }
+  }
+  if(best.i >= 0){
+    routeTo(best.i);
+    setStatus('Nearest selected.');
+  }else{
+    setStatus('Could not compute nearest.');
+  }
+});
+</script>
+</body>
+</html>
